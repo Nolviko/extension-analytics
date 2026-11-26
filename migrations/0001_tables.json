@@ -1,0 +1,47 @@
+{
+  "tables": {
+    "hits": {
+      "day": "integer",
+      "hour": "integer",
+      "path": "string",
+      "title": "string",
+      "referrer": "string",
+      "visitor": "string",
+      "kind": "integer",
+      "device": "integer",
+      "bot": "string"
+    },
+    "days": {
+      "day": "integer",
+      "views": "bigint",
+      "visitors": "bigint",
+      "member_views": "bigint",
+      "bot_views": "bigint",
+      "mobile_views": "bigint",
+      "tablet_views": "bigint",
+      "desktop_views": "bigint"
+    },
+    "hours": {
+      "day": "integer",
+      "hour": "integer",
+      "views": "bigint"
+    },
+    "pages": {
+      "day": "integer",
+      "path": "string",
+      "title": "string",
+      "views": "bigint",
+      "visitors": "bigint"
+    },
+    "referrers": {
+      "day": "integer",
+      "host": "string",
+      "views": "bigint"
+    },
+    "bots": {
+      "day": "integer",
+      "name": "string",
+      "views": "bigint"
+    }
+  }
+}
