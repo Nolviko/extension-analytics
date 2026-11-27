@@ -67,6 +67,11 @@ final class AdminHandler implements RouteHandler
                 ? InstallerPage::redirect($this->router->generate(CoreRoutes::LOGIN)) : $this->errors->denied();
         }
 
+        try {
+            ($this->store)()->absorbLegacy();
+        } catch (Throwable) {
+            // The report still opens; the rows are moved at the next roll-up.
+        }
         $period = (string) $request->query->get('period', '30d');
         $period = in_array($period, self::PERIODS, true) ? $period : '30d';
         $today = (int) date('Ymd');

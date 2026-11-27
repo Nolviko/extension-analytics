@@ -52,8 +52,31 @@ final class Store
      * older than the retention. Each day is replaced as a whole inside one transaction, so a repeated roll-up
      * never counts twice.
      */
+    /**
+     * 1.1.1 (2026-11-27): moves every row 1.0.0 left in `hits` into `views` at once, so the report shows them
+     * the same day (1.1.0 read `hits` only when rolling up a finished day, so after an update the views recorded
+     * earlier that day looked lost). The rows get no time of day, so they never count as entry pages. Cheap when
+     * `hits` is empty; safe to repeat.
+     */
+    public function absorbLegacy(): void
+    {
+        $hits = $this->tables['hits'];
+        if ($this->db->fetchOne('SELECT 1 FROM ' . $hits . ' LIMIT 1') === false) {
+            return;
+        }
+        $this->db->transactional(function () use ($hits): void {
+            $this->db->executeStatement(
+                'INSERT INTO ' . $this->tables['views'] . ' (day, hour, sec, path, title, referrer, visitor, kind,'
+                    . ' device, bot) SELECT day, hour, 86400, path, title, referrer, visitor, kind, device, bot FROM '
+                    . $hits,
+            );
+            $this->db->executeStatement('DELETE FROM ' . $hits);
+        });
+    }
+
     public function rollUp(int $today, int $retentionDays): void
     {
+        $this->absorbLegacy();
         foreach (['hits', 'views'] as $source) {
             $days = array_map('intval', $this->db->fetchFirstColumn(
                 'SELECT day FROM ' . $this->tables[$source] . ' WHERE day < ? GROUP BY day ORDER BY day',
