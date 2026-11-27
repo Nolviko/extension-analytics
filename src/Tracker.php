@@ -61,7 +61,9 @@ final class Tracker
     ): ?array {
         $path = is_string($query['p'] ?? null) ? $query['p'] : '';
         if (
+            // `//host` and backslashes would make the admin's page links point to another site (1.1.0).
             $doNotTrack || $path === '' || $path[0] !== '/' || strlen($path) > 255
+            || str_starts_with($path, '//') || str_contains($path, '\\')
             || preg_match('/[\x00-\x1F\x7F]/', $path) === 1
             || preg_match('~(?:^|/)admin(?:/|$)~', $path) === 1
         ) {

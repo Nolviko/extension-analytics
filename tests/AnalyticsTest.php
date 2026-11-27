@@ -59,7 +59,8 @@ final class AnalyticsTest extends TestCase
         self::assertNull(Tracker::row(['p' => '/'], 'GPTBot/1.1', '1', false, false, 's', 'f', $time, false));
         self::assertSame('AI crawlers', Tracker::bot('Mozilla/5.0 (compatible; ClaudeBot/1.0)'));
 
-        $paths = ['', 'threads', '/admin/settings', '/ext/nolviko/seo/admin', "/a\nb", '/' . str_repeat('a', 300)];
+        $paths = ['', 'threads', '/admin/settings', '/ext/nolviko/seo/admin', "/a\nb", '/' . str_repeat('a', 300),
+            '//evil.example/x', '/\\evil.example'];
         foreach ($paths as $path) {
             self::assertNull(Tracker::row(['p' => $path], self::CHROME, '1', false, false, 's', 'f', $time), $path);
         }
