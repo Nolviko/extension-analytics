@@ -27,6 +27,8 @@ use Throwable;
  * `/ext/nolviko/analytics/admin` (2026-11-26): the statistics for administrators — visits and visitors per day,
  * busiest hours and weekdays, most read pages and threads, referrers, devices, crawlers and forum activity — with a
  * CSV export, and the settings. Charts are inline SVG (no chart library, no outside request).
+ * 1.1.0 (2026-11-27): yesterday, this month, this year and all time; visitors per hour; entry pages; most read and
+ * most replied threads and forums per period; over several days visitors are labelled visitor-days.
  */
 final class AdminHandler implements RouteHandler
 {
@@ -34,7 +36,7 @@ final class AdminHandler implements RouteHandler
 
     private const FLASH = '_nolviko_analytics_notice';
 
-    private const PERIODS = ['today' => 0, '7d' => 6, '30d' => 29, '12m' => 364];
+    private const PERIODS = ['today', 'yesterday', '7d', '30d', 'month', 'year', 'all'];
 
     private const OPTIONS = ['exclude_admins', 'count_members', 'respect_dnt', 'record_bots'];
 
@@ -66,11 +68,11 @@ final class AdminHandler implements RouteHandler
         }
 
         $period = (string) $request->query->get('period', '30d');
-        $period = isset(self::PERIODS[$period]) ? $period : '30d';
+        $period = in_array($period, self::PERIODS, true) ? $period : '30d';
         $today = (int) date('Ymd');
-        $from = (int) date('Ymd', strtotime('-' . self::PERIODS[$period] . ' days'));
+        [$from, $to] = $this->range($period, $today);
         if ($request->query->get('export') === 'csv') {
-            return $this->csv($from, $today);
+            return $this->csv($from, $to, $today);
         }
 
         $error = null;
@@ -101,7 +103,7 @@ final class AdminHandler implements RouteHandler
         $body = $this->tabs($tab, $period)
             . (is_string($notice) ? '<p role="status">' . $this->e($notice) . '</p>' : '')
             . ($error === null ? '' : '<p role="alert">' . $this->e($error) . '</p>')
-            . ($tab === 'settings' ? $this->settingsTab() : $this->report($period, $from, $today));
+            . ($tab === 'settings' ? $this->settingsTab() : $this->report($period, $from, $to, $today));
         $html = $this->views->render('extensions/admin_page.twig', [
             'title' => $this->text('title'),
             'nav' => AdminNavigation::items($this->router, $this->translator, CoreRoutes::ADMIN_EXTENSIONS),
@@ -113,26 +115,47 @@ final class AdminHandler implements RouteHandler
         ]);
     }
 
-    private function report(string $period, int $from, int $today): string
+    /** @return array{0: int, 1: int} First and last day (yyyymmdd) of a period. */
+    private function range(string $period, int $today): array
+    {
+        $yesterday = (int) date('Ymd', strtotime('-1 day'));
+
+        return match ($period) {
+            'today' => [$today, $today],
+            'yesterday' => [$yesterday, $yesterday],
+            '7d' => [(int) date('Ymd', strtotime('-6 days')), $today],
+            'month' => [(int) date('Ym01'), $today],
+            'year' => [(int) date('Y0101'), $today],
+            'all' => [($this->store)()->firstDay($today), $today],
+            default => [(int) date('Ymd', strtotime('-29 days')), $today],
+        };
+    }
+
+    private function report(string $period, int $from, int $to, int $today): string
     {
         $store = ($this->store)();
-        $series = $store->series($from, $today, $today);
+        $series = $store->series($from, $to, $today);
         $sum = static fn(string $key): int => array_sum(array_column($series, $key));
         $views = $sum('views');
         $visitors = $sum('visitors');
+        // Over several days the daily visitors are added up: a person seen on two days counts twice.
+        $oneDay = $from === $to;
         $html = '<section class="panel panel-pad stack"><dl class="admin-stats">'
-            . $this->stat('views', $views) . $this->stat('visitors', $visitors)
-            . $this->stat('per_visitor', $visitors > 0 ? round($views / $visitors, 1) : 0)
+            . $this->stat('views', $views) . $this->stat($oneDay ? 'visitors' : 'visitor_days', $visitors)
+            . $this->stat($oneDay ? 'per_visitor' : 'per_visitor_day', $visitors > 0 ? round($views / $visitors, 1) : 0)
             . $this->stat('members', $views > 0 ? round(100 * $sum('member_views') / $views) . ' %' : '0 %')
-            . $this->stat('bots', $sum('bot_views')) . '</dl><p class="meta">' . $this->e($this->text('visitors_note'))
-            . '</p></section>';
-
-        if ($period !== 'today') {
+            . $this->stat('bots', $sum('bot_views')) . '</dl><p class="meta">'
+            . $this->e($this->text($oneDay ? 'visitors_note_day' : 'visitors_note')) . '</p></section>';
+        if (!$oneDay) {
+            $days = $this->days($from, $to);
             $daily = [];
-            foreach ($this->days($from, $today) as $day) {
-                $daily[substr((string) $day, 6, 2) . '.' . substr((string) $day, 4, 2)] = $series[$day]['views'] ?? 0;
+            $monthly = count($days) > 62;
+            foreach ($days as $day) {
+                $label = $monthly ? substr((string) $day, 4, 2) . '.' . substr((string) $day, 0, 4)
+                    : substr((string) $day, 6, 2) . '.' . substr((string) $day, 4, 2);
+                $daily[$label] = ($daily[$label] ?? 0) + ($series[$day]['views'] ?? 0);
             }
-            $html .= $this->section('daily', $this->chart($daily));
+            $html .= $this->section($monthly ? 'monthly' : 'daily', $this->chart($daily));
             $weekdays = array_fill(1, 7, 0);
             foreach ($series as $day => $totals) {
                 $weekdays[(int) date('N', (int) strtotime((string) $day))] += $totals['views'];
@@ -143,35 +166,47 @@ final class AdminHandler implements RouteHandler
             }
             $html .= $this->section('weekdays', $this->chart($labels));
         }
-        $hours = [];
-        foreach ($store->hours($from, $today, $today) as $hour => $count) {
-            $hours[str_pad((string) $hour, 2, '0', STR_PAD_LEFT)] = $count;
-        }
-        $html .= $this->section('hours', $this->chart($hours));
-
+        $html .= $this->section('hours', $this->chart($this->hourLabels($store->hours($from, $to, $today))));
+        $html .= $this->section(
+            $oneDay ? 'hour_visitors' : 'hour_visitors_multi',
+            $this->chart($this->hourLabels($store->hourVisitors($from, $to, $today))),
+        );
         $pages = array_map(fn(array $page): array => [$page['title'] !== '' ? $page['title'] : $page['path'],
-            $page['path'], $page['views']], $store->pages($from, $today, $today));
+            $page['path'], $page['views']], $store->pages($from, $to, $today));
         $html .= $this->section('pages', $this->table($pages));
+        $entries = [];
+        foreach ($store->entries($from, $to, $today) as $path => $count) {
+            $entries[] = [$path, $path, $count];
+        }
+        $html .= $this->section('entries', $this->table($entries) . '<p class="meta">'
+            . $this->e($this->text('entries_note')) . '</p>');
         $html .= $this->section('devices', $this->table([
             [$this->text('device_mobile'), null, $sum('mobile_views')],
             [$this->text('device_tablet'), null, $sum('tablet_views')],
             [$this->text('device_desktop'), null, $sum('desktop_views')],
         ]));
         $referrers = [];
-        foreach ($store->ranking('referrers', $from, $today, $today) as $host => $count) {
+        foreach ($store->ranking('referrers', $from, $to, $today) as $host => $count) {
             $referrers[] = [$host, null, $count];
         }
         $html .= $this->section('referrers', $this->table($referrers));
         $bots = [];
-        foreach ($store->ranking('bots', $from, $today, $today) as $name => $count) {
+        foreach ($store->ranking('bots', $from, $to, $today) as $name => $count) {
             $bots[] = [$name, null, $count];
         }
         $html .= $this->section('bots_title', $this->table($bots) . '<p class="meta">'
             . $this->e($this->text('bots_note')) . '</p>');
-
-        $since = date('Y-m-d 00:00:00', (int) strtotime((string) $from));
+        $all = $period === 'all';
+        $since = $all ? '1970-01-01 00:00:00' : date('Y-m-d 00:00:00', (int) strtotime((string) $from));
+        $html .= $this->section('most_read', $this->table($this->threadLinks($all ? $store->mostViewedThreads()
+            : $store->mostReadThreads($from, $to, $today))));
         $html .= $this->section('busiest', $this->table($this->threadLinks($store->busiestThreads($since))));
-        $html .= $this->section('most_viewed', $this->table($this->threadLinks($store->mostViewedThreads())));
+        $html .= $this->section('forums_read', $this->table($this->forumLinks($store->mostReadForums(
+            $all ? null : $from,
+            $to,
+            $today,
+        ))));
+        $html .= $this->section('forums_busiest', $this->table($this->forumLinks($store->busiestForums($since))));
         $activity = $store->activity($since);
         $rows = [];
         foreach (['members', 'threads', 'posts'] as $metric) {
@@ -183,6 +218,26 @@ final class AdminHandler implements RouteHandler
                 . '?period=' . $period . '&export=csv') . '">' . $this->e($this->text('export')) . '</a></p>';
     }
 
+    /** @param array<int, int> $hours @return array<string, int> */
+    private function hourLabels(array $hours): array
+    {
+        $labels = [];
+        foreach ($hours as $hour => $count) {
+            $labels[str_pad((string) $hour, 2, '0', STR_PAD_LEFT)] = $count;
+        }
+
+        return $labels;
+    }
+
+    /** @return list<array{0: string, 1: string, 2: int}> */
+    private function forumLinks(array $forums): array
+    {
+        return array_map(fn(array $forum): array => [$forum['title'], $this->router->generate(
+            CoreRoutes::FORUM_SHOW,
+            ['forum' => (string) $forum['id']],
+        ), $forum['count']], $forums);
+    }
+
     /** @return list<array{0: string, 1: string, 2: int}> */
     private function threadLinks(array $threads): array
     {
@@ -192,10 +247,10 @@ final class AdminHandler implements RouteHandler
         ), $thread['count']], $threads);
     }
 
-    private function csv(int $from, int $today): Response
+    private function csv(int $from, int $to, int $today): Response
     {
         $lines = ["date,views,visitors,member_views,bot_views,mobile_views,tablet_views,desktop_views"];
-        foreach (($this->store)()->series($from, $today, $today) as $day => $totals) {
+        foreach (($this->store)()->series($from, $to, $today) as $day => $totals) {
             $lines[] = date('Y-m-d', (int) strtotime((string) $day)) . ',' . implode(',', [
                 $totals['views'], $totals['visitors'], $totals['member_views'], $totals['bot_views'],
                 $totals['mobile_views'], $totals['tablet_views'], $totals['desktop_views'],
@@ -204,7 +259,7 @@ final class AdminHandler implements RouteHandler
 
         return new Response(implode("\n", $lines) . "\n", 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="statistics-' . $from . '-' . $today . '.csv"',
+            'Content-Disposition' => 'attachment; filename="statistics-' . $from . '-' . $to . '.csv"',
             'Cache-Control' => 'no-store, private',
         ]);
     }
@@ -216,12 +271,15 @@ final class AdminHandler implements RouteHandler
         $html = ($fresh ? '' : '<p>' . $this->e($this->text('reauth_hint')) . ' <a href="'
                 . $this->e($this->router->generate(CoreRoutes::ADMIN_REAUTH)) . '">'
                 . $this->e($this->translator->translate('admin.reauth.title')) . '</a></p>')
-            . '<section class="panel panel-pad stack"><p>' . $this->e($this->text('privacy')) . '</p></section>'
+            . '<section class="panel panel-pad stack"><p>' . $this->e($this->text('privacy')) . '</p><p>'
+            . $this->e($this->text('privacy_scope')) . '</p></section>'
             . '<form method="post" action="' . $this->e($this->router->generate(self::ROUTE))
             . '" class="panel panel-pad stack"><input type="hidden" name="' . $this->e(CsrfTokens::FIELD)
             . '" value="' . $this->e($this->csrf->token()) . '"><p><label for="an-retention">'
             . $this->e($this->text('retention')) . '</label><input id="an-retention" name="retention_days"'
-            . ' type="number" min="30" max="3650" value="' . $data['retention_days'] . '"></p>';
+            . ' type="number" min="30" max="3650" value="' . $data['retention_days']
+            . '" aria-describedby="an-retention-note"></p>'
+            . '<p id="an-retention-note" class="hint">' . $this->e($this->text('retention_note')) . '</p>';
         foreach (self::OPTIONS as $option) {
             $html .= '<p><label><input type="checkbox" name="' . $option . '" value="1"'
                 . ($data[$option] ? ' checked' : '') . '> ' . $this->e($this->text('option_' . $option))
@@ -236,7 +294,7 @@ final class AdminHandler implements RouteHandler
     {
         $base = $this->router->generate(self::ROUTE);
         $html = '<nav class="tabs" aria-label="' . $this->e($this->text('title')) . '">';
-        foreach (array_keys(self::PERIODS) as $key) {
+        foreach (self::PERIODS as $key) {
             $current = $tab === 'report' && $period === $key;
             $html .= '<a href="' . $this->e($base . '?period=' . $key) . '"' . ($current ? ' aria-current="page"' : '')
                 . '>' . $this->e($this->text('period_' . $key)) . '</a> ';

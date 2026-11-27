@@ -33,6 +33,7 @@ use NolvikoExt\Analytics\Tracker;
 
 require_once __DIR__ . '/Settings.php';
 require_once __DIR__ . '/Tracker.php';
+require_once __DIR__ . '/BotCheck.php';
 require_once __DIR__ . '/Store.php';
 require_once __DIR__ . '/BeaconHandler.php';
 require_once __DIR__ . '/AdminHandler.php';
@@ -42,7 +43,8 @@ return new class implements ExtensionProvider {
     {
         $directory = $context->storage();
         $tables = [];
-        foreach (['hits', 'days', 'hours', 'pages', 'referrers', 'bots'] as $local) {
+        $locals = ['hits', 'days', 'hours', 'pages', 'referrers', 'bots', 'views', 'hour_visitors', 'entries'];
+        foreach ($locals as $local) {
             $tables[$local] = $context->table($local);
         }
         $context->service(
@@ -53,7 +55,11 @@ return new class implements ExtensionProvider {
         $context->service(
             'nolviko.analytics.script',
             static fn(Router $router, CspNonce $nonce): SafeHtml
-                => Tracker::script($router->generate('nolviko.analytics.hit'), $nonce->value),
+                => Tracker::script(
+                    $router->generate('nolviko.analytics.hit'),
+                    $nonce->value,
+                    Settings::load($directory)->data['respect_dnt'],
+                ),
             [Router::class, CspNonce::class],
         );
         $script = $context->lazy('nolviko.analytics.script');
@@ -69,6 +75,7 @@ return new class implements ExtensionProvider {
                 Settings::load($directory),
                 $store,
                 $subjects,
+                $directory,
             ),
             [new Lazy('nolviko.analytics.store'), new Lazy(RequestSubject::class)],
         );

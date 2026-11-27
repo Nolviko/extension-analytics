@@ -1,0 +1,26 @@
+{
+  "tables": {
+    "views": {
+      "day": "integer",
+      "hour": "integer",
+      "sec": "integer",
+      "path": "string",
+      "title": "string",
+      "referrer": "string",
+      "visitor": "string",
+      "kind": "integer",
+      "device": "integer",
+      "bot": "string"
+    },
+    "hour_visitors": {
+      "day": "integer",
+      "hour": "integer",
+      "visitors": "bigint"
+    },
+    "entries": {
+      "day": "integer",
+      "path": "string",
+      "visitors": "bigint"
+    }
+  }
+}

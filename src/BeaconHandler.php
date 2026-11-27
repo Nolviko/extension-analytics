@@ -15,7 +15,8 @@ use Throwable;
  * `GET /ext/nolviko/analytics/hit` (2026-11-26): the page script's beacon. Guests have no session (their pages
  * are render-cacheable) and so no CSRF token, so the beacon is a GET that only ever adds one statistics row;
  * requests a browser marks as coming from another site are ignored. Always answers 204, never cached. The first
- * view of a new day rolls up the finished days (no cron).
+ * view of a new day rolls up the finished days (no cron). A visit claiming to be a big search engine is checked
+ * by DNS here (1.1.0), after the page itself has loaded.
  */
 final class BeaconHandler implements RouteHandler
 {
@@ -27,6 +28,7 @@ final class BeaconHandler implements RouteHandler
         private readonly Settings $settings,
         private readonly Closure $store,
         private readonly Closure $subjects,
+        private readonly string $directory = '',
     ) {
     }
 
@@ -63,6 +65,10 @@ final class BeaconHandler implements RouteHandler
                 $time,
                 $options['record_bots'],
             );
+            if ($row !== null && $row['kind'] === Tracker::KIND_BOT) {
+                $row['bot'] = (new BotCheck($this->directory, $this->settings->salt(19700101)))
+                    ->label($row['bot'], (string) $request->getClientIp());
+            }
             if ($row !== null) {
                 ($this->store)()->record($row);
             }

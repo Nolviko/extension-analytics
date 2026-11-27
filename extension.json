@@ -1,7 +1,7 @@
 {
   "id": "nolviko/analytics",
   "name": "Analytics",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "engine": "^1.4",
   "php": "~8.2.35 || ~8.3.36 || ~8.4.27 || ~8.5.12",
@@ -18,7 +18,8 @@
     "nolviko.analytics.admin"
   ],
   "migrations": [
-    "0001_tables"
+    "0001_tables",
+    "0002_entries"
   ],
   "ui_slots": [
     "layout.body.end"
