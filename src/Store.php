@@ -30,8 +30,8 @@ final class Store
 
     private const DAILY = ['days', 'hours', 'hour_visitors', 'pages', 'entries', 'referrers', 'bots'];
 
-    /** A thread address: `/threads/{slug}-{id}`. */
-    public const THREAD_PATH = '~^/threads/[^/]*-([1-9][0-9]{0,17})$~D';
+    /** A thread address: `/threads/{slug}.{id}/`, before core ADR-043 `/threads/{slug}-{id}`. */
+    public const THREAD_PATH = '~^/threads/[^/]*[.-]([1-9][0-9]{0,17})/?$~D';
 
     /** @param array<string, string> $tables Local name => real table name. */
     public function __construct(private readonly Connection $db, private readonly array $tables)
